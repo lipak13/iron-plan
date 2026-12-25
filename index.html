@@ -723,6 +723,18 @@
   .done-btn svg path{ stroke:currentColor; }
   .done-btn[aria-pressed="false"] svg path{ stroke:var(--border); }
 
+  .next-box{
+    margin-top:0.9rem; background:var(--accent-soft); border:1px solid var(--accent);
+    border-radius:12px; padding:0.8rem 0.9rem;
+  }
+  .next-box p{ margin:0 0 0.5rem; font-size:0.9rem; color:var(--text); }
+  .next-box .nx-hint{ font-size:0.8rem; color:var(--text-soft); }
+  .nx-btn{
+    appearance:none; -webkit-appearance:none; font:inherit; cursor:pointer; width:100%;
+    border:0; border-radius:10px; padding:0.65rem; font-weight:600;
+    background:var(--accent); color:var(--surface);
+  }
+  .nx-btn:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
   .day-note{ font-size:0.84rem; color:var(--text-soft); margin:0.9rem 0 0; }
   .rest-day{
     text-align:center; color:var(--text-soft);
@@ -783,6 +795,11 @@
       <div class="prog" id="w-prog"><span class="bar"><span></span></span><span class="txt"></span></div>
       <div class="cards" id="w-cards"></div>
       <p class="day-note" id="w-note" hidden></p>
+      <div class="next-box" id="w-next" hidden>
+        <p class="nx-text"></p>
+        <p class="nx-hint">Чтобы бот тоже перешёл дальше, нажми «🏁 Отметить всю тренировку» в его сообщении с этой тренировкой.</p>
+        <button type="button" class="nx-btn">Открыть следующую →</button>
+      </div>
     </section>
 
     <section id="view-plan" role="tabpanel" hidden>
@@ -1712,25 +1729,61 @@
   }
 
   // ---------------------------------------------------------------------
-  // Выбор по умолчанию: ближайшая тренировка по календарю
+  // Какая тренировка открыта по умолчанию: та, что прислал бот
+  // (?week=&day= в адресе), иначе — первая по порядку, где ещё не все
+  // упражнения отмечены. Календарь не учитывается: пропущенный день
+  // ничего не сдвигает.
   // ---------------------------------------------------------------------
-  var DAY_BY_DOW = { 0:1, 1:2, 3:3, 4:4 }; // Пн, Вт, Чт, Пт
-  var DOW_LABEL = ["Пн","Вт","Чт","Пт"];
-  var todayDow = (today.getDay() + 6) % 7;
-  var todayTrainDay = DAY_BY_DOW[todayDow];
-  var defWeek = curWeek, defDay = todayTrainDay;
-  if (defDay === undefined){
-    if (todayDow === 2) defDay = 3; else { defDay = 1; defWeek += 1; }
-  }
-  if (defWeek < 1){ defWeek = 1; defDay = 1; }
-  if (defWeek > 24){ defWeek = 24; }
+  var DOW_LABEL = ["День 1","День 2","День 3","День 4"];
   var params = new URLSearchParams(location.search);
-  var pDay = parseInt(params.get("day"), 10);
-  if (pDay >= 1 && pDay <= 4) defDay = pDay;
-  var pWeek = parseInt(params.get("week"), 10);
-  if (pWeek >= 1 && pWeek <= 24) defWeek = pWeek;
+  var fromBot = false;
+  var nextPos = 0; // 0..95 — «текущая» тренировка
+  var sel = null;
 
-  var sel = { block: Math.ceil(defWeek / 4), week: (defWeek - 1) % 4, day: defDay };
+  function posToSel(p){ return { block: Math.floor(p / 16) + 1, week: Math.floor(p / 4) % 4, day: p % 4 + 1 }; }
+  function selToPos(x){ return (x.block - 1) * 16 + x.week * 4 + (x.day - 1); }
+  function workoutDone(p){ var x = posToSel(p), r = dayProgress(x.block, x.week, x.day); return r.done === r.total; }
+  function pickDefault(){
+    var pWeek = parseInt(params.get("week"), 10), pDay = parseInt(params.get("day"), 10);
+    if (pWeek >= 1 && pWeek <= 24 && pDay >= 1 && pDay <= 4){
+      fromBot = true;
+      nextPos = (pWeek - 1) * 4 + (pDay - 1);
+    } else {
+      nextPos = 95;
+      for (var p = 0; p < 96; p++){ if (!workoutDone(p)){ nextPos = p; break; } }
+    }
+    // метки «сейчас» во вкладке «План» тоже следуют за текущей тренировкой
+    curWeek = Math.floor(nextPos / 4) + 1;
+    curBlock = Math.ceil(curWeek / 4);
+    selected = curBlock;
+    sel = posToSel(nextPos);
+  }
+
+  // Примерная длительность тренировки (тот же расчёт, что у бота):
+  // ~3 с на повторение + 10 с подготовки (или указанные секунды), на одну
+  // ногу/руку — вдвое дольше, отдых по роли, 1,5 мин на переход,
+  // 3 мин разминочных подходов в базовых и 7 мин общей разминки.
+  function exerciseSeconds(val, role, suffix){
+    if (val.indexOf("тест") === 0) return 15 * 60;
+    var m = val.match(/^(\d+)×(.+)$/);
+    if (!m) return 5 * 60;
+    var sets = parseInt(m[1], 10), rest = m[2];
+    var nums = (rest.match(/\d+/g) || []).map(Number), work;
+    if (/\d+\s*с(?![а-яё])/i.test(rest)) work = nums.length ? nums[0] : 30;
+    else {
+      var r = nums.slice(0, 2);
+      work = (r.length ? r.reduce(function(a, c){ return a + c; }, 0) / r.length : 10) * 3 + 10;
+    }
+    if (suffix || rest.indexOf("/") >= 0) work = work * 2 + 10;
+    var total = sets * work + (sets - 1) * (ROLE_SEC[role] || 60) + 90;
+    if (role === "main") total += 180;
+    return total;
+  }
+  function workoutMinutes(b, w, d){
+    var B = BLOCKS[b-1], secs = 7 * 60;
+    exercisesOf(b)[d-1].forEach(function(ex){ secs += exerciseSeconds(B.reps[ex[2]][w], ex[2], ex[4] || ""); });
+    return Math.round(secs / 60 / 5) * 5;
+  }
 
   function exercisesOf(b){ return SETS[BLOCKS[b-1].set]; }
   function checkId(b, d, slug, w){ return "b" + b + "-d" + d + "-" + slug + "-w" + w; }
@@ -1767,18 +1820,14 @@
   var headSub = document.getElementById("app-sub");
 
   function renderHead(){
-    if (curWeek < 1){
-      var days = Math.ceil((START - today) / 864e5);
-      headTitle.textContent = "Старт " + START.getDate() + " " + MONTHS[START.getMonth()];
-      headSub.textContent = "До начала плана " + days + " " + (days === 1 ? "день" : (days >= 2 && days <= 4 ? "дня" : "дней")) + " · первый блок «" + BLOCKS[0].name + "»";
-    } else if (curWeek > 24){
+    var x = posToSel(nextPos), B = BLOCKS[x.block-1], gw = Math.floor(nextPos / 4) + 1;
+    if (nextPos >= 95 && workoutDone(95)){
       headTitle.textContent = "План пройден";
-      headSub.textContent = "24 недели позади — запишите результаты теста и начинайте следующий цикл.";
-    } else {
-      var B = BLOCKS[curBlock-1], w = (curWeek - 1) % 4;
-      headTitle.textContent = "Блок " + curBlock + " · " + B.name;
-      headSub.textContent = "Неделя " + curWeek + " из 24 · " + B.phases[w];
+      headSub.textContent = "Все 96 тренировок отмечены — запишите результаты теста и начинайте следующий цикл.";
+      return;
     }
+    headTitle.textContent = "Блок " + x.block + " · " + B.name;
+    headSub.textContent = (fromBot ? "Следующая по боту: " : "Следующая: ") + "тренировка " + (nextPos + 1) + " из 96 · неделя " + gw + " · " + B.phases[x.week];
   }
 
   function renderWorkoutControls(){
@@ -1795,10 +1844,10 @@
       var gw = (sel.block - 1) * 4 + w + 1;
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "chip" + (w === 3 ? " deload" : "") + (gw === curWeek ? " today" : "");
+      b.className = "chip" + (w === 3 ? " deload" : "") + (gw === Math.floor(nextPos / 4) + 1 ? " today" : "");
       b.setAttribute("aria-pressed", w === sel.week ? "true" : "false");
       b.setAttribute("data-week", w);
-      b.innerHTML = "Нед " + gw + " <small>" + weekStart(gw).getDate() + " " + MONTHS[weekStart(gw).getMonth()] + "</small>";
+      b.innerHTML = "Нед " + gw + " <small>" + (w === 3 ? "разгрузка" : BLOCKS[sel.block-1].phases[w].split(" — ")[0]) + "</small>";
       weekChips.appendChild(b);
     }
     dayChips.innerHTML = "";
@@ -1806,10 +1855,10 @@
       var c = document.createElement("button");
       var gwSel = (sel.block - 1) * 4 + sel.week + 1;
       c.type = "button";
-      c.className = "chip" + (gwSel === curWeek && d === todayTrainDay ? " today" : "");
+      c.className = "chip" + ((gwSel - 1) * 4 + (d - 1) === nextPos ? " today" : "");
       c.setAttribute("aria-pressed", d === sel.day ? "true" : "false");
       c.setAttribute("data-day", d);
-      c.innerHTML = DOW_LABEL[d-1] + " <small>" + DAY_INFO[d-1].title + "</small>";
+      c.innerHTML = DAY_INFO[d-1].title + " <small>" + workoutMinutes(sel.block, sel.week, d) + " мин</small>";
       dayChips.appendChild(c);
     }
   }
@@ -1819,19 +1868,30 @@
     list.forEach(function(ex){ if (checks[checkId(b, d, ex[0], w)]) done++; });
     return { done:done, total:list.length };
   }
+  var nextBox = document.getElementById("w-next");
   function renderProgress(){
     var p = dayProgress(sel.block, sel.week, sel.day);
     progEl.querySelector(".bar span").style.width = Math.round(p.done / p.total * 100) + "%";
     progEl.querySelector(".txt").textContent = p.done === p.total ? "Тренировка выполнена" : (p.done + " из " + p.total);
+    var cur = selToPos(sel);
+    if (p.done === p.total && cur < 95){
+      var nx = posToSel(cur + 1);
+      nextBox.querySelector(".nx-text").textContent = "Все упражнения отмечены. Следующая — тренировка " + (cur + 2) + " из 96: " +
+        DAY_INFO[nx.day-1].title + ", неделя " + (Math.floor((cur + 1) / 4) + 1) + " · ≈ " + workoutMinutes(nx.block, nx.week, nx.day) + " мин.";
+      nextBox.hidden = false;
+    } else {
+      nextBox.hidden = true;
+    }
   }
 
   function renderWorkout(){
     renderWorkoutControls();
     var b = sel.block, w = sel.week, d = sel.day;
     var B = BLOCKS[b-1], gw = (b-1)*4 + w + 1;
-    var ws = weekStart(gw), dayDate = addDays(ws, [0,1,3,4][d-1]);
+    var posNow = (gw - 1) * 4 + (d - 1);
     phaseLine.innerHTML = "<strong>" + DAY_INFO[d-1].title + "</strong> · " + DAY_INFO[d-1].focus +
-      "<br>" + dayDate.getDate() + " " + MONTHS[dayDate.getMonth()] + " · неделя " + gw + " · " + B.phases[w];
+      "<br>Тренировка " + (posNow + 1) + " из 96 · неделя " + gw + " · " + B.phases[w] +
+      "<br><strong>⏱ Примерно " + workoutMinutes(b, w, d) + " мин</strong>";
     cardsEl.innerHTML = "";
     exercisesOf(b)[d-1].forEach(function(ex){
       var slug = ex[0], name = ex[1], role = ex[2], pat = ex[3], suffix = ex[4] || "";
@@ -1921,6 +1981,15 @@
     var t = e.target.closest("[data-day]"); if (!t) return;
     sel.day = parseInt(t.getAttribute("data-day"), 10);
     renderWorkout();
+  });
+  document.getElementById("w-next").querySelector(".nx-btn").addEventListener("click", function(){
+    var cur = selToPos(sel);
+    if (cur < 95){
+      if (cur >= nextPos){ nextPos = cur + 1; renderHead(); }
+      sel = posToSel(cur + 1);
+      renderWorkout();
+      window.scrollTo(0, 0);
+    }
   });
   cardsEl.addEventListener("click", function(e){
     var doneBtn = e.target.closest(".done-btn");
@@ -2014,7 +2083,7 @@
         (b === curBlock && curWeek >= 1 && curWeek <= 24 ? '<span class="b-now">сейчас</span>' : '') +
         '<span class="b-num">Блок ' + b + '</span>' +
         '<span class="b-name">' + B.name + '</span>' +
-        '<span class="b-dates">' + fmtRange(s, e) + '</span>' +
+        '<span class="b-dates">нед ' + ((b-1)*4+1) + '–' + (b*4) + '</span>' +
         '<span class="b-bar"><span style="width:' + Math.round(blockProgress(b)*100) + '%"></span></span>';
       blocksEl.appendChild(btn);
     });
@@ -2031,7 +2100,7 @@
     var s = weekStart((b-1)*4 + 1), e = addDays(weekStart(b*4), 6);
     var html = '<div class="bp-top"><h2>Блок ' + b + ' · ' + B.name +
       '<span class="set-badge">Набор ' + B.set + '</span></h2>' +
-      '<span class="bp-meta">Недели ' + ((b-1)*4+1) + '–' + (b*4) + ' · ' + fmtRange(s, e) + '</span></div>' +
+      '<span class="bp-meta">Недели ' + ((b-1)*4+1) + '–' + (b*4) + '</span></div>' +
       '<p>' + B.why + '</p><div class="scheme">';
     ["main","sec","iso","small"].forEach(function(r){
       var arr = B.reps[r];
@@ -2050,8 +2119,7 @@
       var gw = (b-1)*4 + w + 1;
       var div = document.createElement("div");
       div.className = "phase" + (w === 3 ? " deload" : "");
-      div.innerHTML = '<span class="w">Нед ' + gw + '</span><span class="name">' +
-        fmtRange(weekStart(gw), addDays(weekStart(gw), 6)) + ' · ' + B.phases[w] + '</span>';
+      div.innerHTML = '<span class="w">Нед ' + gw + '</span><span class="name">' + B.phases[w] + '</span>';
       legendEl.appendChild(div);
     }
   }
@@ -2064,7 +2132,9 @@
       var d = di + 1;
       var sec = document.createElement("div");
       sec.className = "day-section";
-      var head = '<div class="day-head"><div><span class="num">' + DAY_INFO[di].num + '</span><h2>' +
+      var mins = [0,1,2].map(function(w){ return workoutMinutes(b, w, d); });
+      var timeTxt = "⏱ " + Math.min.apply(null, mins) + "–" + Math.max.apply(null, mins) + " мин, в разгрузку ≈ " + workoutMinutes(b, 3, d);
+      var head = '<div class="day-head"><div><span class="num">День ' + d + ' · ' + timeTxt + '</span><h2>' +
         DAY_INFO[di].title + '</h2></div><span class="focus">' + DAY_INFO[di].focus + '</span></div>';
       var th = '<tr><th>Упражнение</th>';
       for (var w = 0; w < 4; w++){
@@ -2211,6 +2281,7 @@
     started = true;
     loadingEl.hidden = true;
     appEl.hidden = false;
+    if (!sel) pickDefault();
     renderHead();
     show("workout");
   }
