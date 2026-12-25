@@ -702,7 +702,13 @@
   .ex-card .reps.test{ color:var(--red); }
   .ex-card .ctrl{ display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem 0.7rem; margin-top:0.55rem; }
   .ex-card .wt-field input{ width:4.2rem; padding:0.4rem 0.4rem; font-size:0.95rem; }
-  .ex-card .wt-hint{ display:inline; margin:0; }
+  .wt-tip{ margin:0.5rem 0 0; font-size:0.86rem; line-height:1.35; color:var(--text-soft); }
+  .wt-tip b{ color:var(--text); font-weight:600; }
+  .rate{ grid-column:1 / -1; border-top:1px solid var(--border); padding-top:0.6rem; display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0.4rem; }
+  .rate p{ grid-column:1 / -1; margin:0; font-size:0.84rem; color:var(--text-soft); }
+  .rate button{ appearance:none; -webkit-appearance:none; font:inherit; font-size:0.86rem; font-weight:600; cursor:pointer; min-height:44px; padding:0.4rem 0.2rem; border:1px solid var(--border); border-radius:10px; background:var(--surface-2); color:var(--text); }
+  .rate button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--surface); }
+  .rate button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
   .rest-btn{
     appearance:none; -webkit-appearance:none; font:inherit; cursor:pointer;
     font-size:0.8rem; color:var(--text-soft);
@@ -836,6 +842,7 @@
   <div class="callout">
     <h3>Правило прогрессии</h3>
     <p>Закрыли верхнюю границу повторений во всех подходах с чистой техникой — на следующей тренировке добавьте вес: +2,5 кг в базовых (присед, жим, тяги), +1–2 кг или одна ступень тренажёра в остальных. В блоках «Сила» повторений меньше — поэтому в их первую неделю вес сразу на 5–10% выше, чем был в конце предыдущего объёмного блока.</p>
+    <p>Во вкладке «Тренировка» это считается само: отметьте упражнение и выберите «Прибавить», если закрыли все повторения чисто, «Оставить» или «Сбавить», если не дотянули. В следующий раз под упражнением будет прошлый вес и подсказка на сегодня.</p>
     <p>Неделя 4 каждого блока — разгрузка: вес примерно −20%, подходов меньше. Её не пропускают — именно в эту неделю мышцы и связки восстанавливаются, и следующий блок начинается сильнее.</p>
   </div>
 
@@ -1655,8 +1662,10 @@
   //   веса:    b{блок}-d{день}-{slug} = "42,5"
   // В облаке Telegram (значение ≤ 4096 символов) — упаковано:
   //   c{b}d{d} = {"slug": битовая маска недель}, w{b} = {"d1-slug": "42,5"}
+  // Журнал весов по тренировкам: log[id отметки] = {v:"42,5", r: 1 прибавить / 0 оставить / -1 сбавить},
+  // в облаке l{b}d{d} = {"slug": {"неделя": ["42,5", r]}}. weights хранит последний вес блока.
   // ---------------------------------------------------------------------
-  var LS_C = "iron-app-checks-v1", LS_W = "iron-app-weights-v1";
+  var LS_C = "iron-app-checks-v1", LS_W = "iron-app-weights-v1", LS_L = "iron-app-log-v1";
   function loadLocal(key){
     try { var raw = localStorage.getItem(key); return raw ? (JSON.parse(raw) || {}) : {}; }
     catch(e){ return {}; }
@@ -1665,16 +1674,18 @@
     try {
       localStorage.setItem(LS_C, JSON.stringify(checks));
       localStorage.setItem(LS_W, JSON.stringify(weights));
+      localStorage.setItem(LS_L, JSON.stringify(log));
     } catch(e) {}
   }
   var checks = loadLocal(LS_C);
   var weights = loadLocal(LS_W);
+  var log = loadLocal(LS_L);
 
   var cloud = (inTelegram && TG.CloudStorage && TG.isVersionAtLeast && TG.isVersionAtLeast("6.9")) ? TG.CloudStorage : null;
   var cloudReady = false;
   var CLOUD_KEYS = [];
   for (var cb = 1; cb <= 6; cb++){
-    for (var cd = 1; cd <= 4; cd++) CLOUD_KEYS.push("c" + cb + "d" + cd);
+    for (var cd = 1; cd <= 4; cd++) CLOUD_KEYS.push("c" + cb + "d" + cd, "l" + cb + "d" + cd);
     CLOUD_KEYS.push("w" + cb);
   }
 
@@ -1693,8 +1704,17 @@
     Object.keys(weights).forEach(function(k){ if (k.indexOf(prefix) === 0) out[k.slice(prefix.length)] = weights[k]; });
     return JSON.stringify(out);
   }
+  function packLog(b, d){
+    var prefix = "b" + b + "-d" + d + "-", out = {};
+    Object.keys(log).forEach(function(k){
+      var m = k.indexOf(prefix) === 0 && k.slice(prefix.length).match(/^(.*)-w(\d)$/);
+      if (!m) return;
+      (out[m[1]] = out[m[1]] || {})[m[2]] = log[k].r === undefined ? [log[k].v] : [log[k].v, log[k].r];
+    });
+    return JSON.stringify(out);
+  }
   function unpack(values){
-    var c = {}, w = {};
+    var c = {}, w = {}, l = {};
     Object.keys(values || {}).forEach(function(key){
       var raw = values[key], obj, m;
       if (!raw) return;
@@ -1705,14 +1725,20 @@
         });
       } else if ((m = key.match(/^w(\d)$/))){
         Object.keys(obj).forEach(function(k){ w["b" + m[1] + "-" + k] = obj[k]; });
+      } else if ((m = key.match(/^l(\d)d(\d)$/))){
+        Object.keys(obj).forEach(function(slug){ Object.keys(obj[slug]).forEach(function(wk){
+          var e = obj[slug][wk], o = { v:e[0] }; if (e.length > 1) o.r = e[1];
+          l["b" + m[1] + "-d" + m[2] + "-" + slug + "-w" + wk] = o;
+        }); });
       }
     });
-    return { c:c, w:w };
+    return { c:c, w:w, l:l };
   }
 
   var dirty = {}, flushTimer = null;
   function markCheck(id){ var m = id.match(/^b(\d)-d(\d)-/); if (m) dirty["c" + m[1] + "d" + m[2]] = true; scheduleFlush(); }
   function markWeight(id){ var m = id.match(/^b(\d)-/); if (m) dirty["w" + m[1]] = true; scheduleFlush(); }
+  function markLog(id){ var m = id.match(/^b(\d)-d(\d)-/); if (m) dirty["l" + m[1] + "d" + m[2]] = true; scheduleFlush(); }
   function scheduleFlush(){ clearTimeout(flushTimer); flushTimer = setTimeout(flush, 250); }
   function flush(){
     clearTimeout(flushTimer);
@@ -1723,6 +1749,7 @@
       var m, val;
       if ((m = key.match(/^c(\d)d(\d)$/))) val = packChecks(+m[1], +m[2]);
       else if ((m = key.match(/^w(\d)$/))) val = packWeights(+m[1]);
+      else if ((m = key.match(/^l(\d)d(\d)$/))) val = packLog(+m[1], +m[2]);
       else return;
       try {
         cloud.setItem(key, val, function(err){ if (err) { dirty[key] = true; setSync(false); } });
@@ -1989,6 +2016,77 @@
     if (s) return { v:s, from:"первые 2 месяца" };
     return null;
   }
+  // ---- подсказка веса: прошлый раз + правило прогрессии из вкладки «План»
+  function num(v){ var n = /^\d+([.,]\d+)?$/.test(String(v).trim()) ? parseFloat(String(v).replace(",", ".")) : NaN; return n > 0 ? n : NaN; }
+  function kg(n){ return String(Math.round(n * 100) / 100).replace(".", ","); }
+  function newestLog(b, d, slug){ // последняя неделя блока с записью, разгрузку не считаем
+    for (var w = 2; w >= 0; w--) if (log[checkId(b, d, slug, w)]) return checkId(b, d, slug, w);
+    return null;
+  }
+  function setLog(b, d, slug, w, v){
+    var id = checkId(b, d, slug, w), wk = weightKey(b, d, slug), old = weights[wk];
+    // вес, записанный до появления журнала, относим к прошлой неделе, чтобы не потерять
+    if (old && w > 0 && !newestLog(b, d, slug)){ log[checkId(b, d, slug, w - 1)] = { v:old }; }
+    if (v === "") delete log[id];
+    else (log[id] = log[id] || {}).v = v;
+    var n = newestLog(b, d, slug);
+    if (n) weights[wk] = log[n].v; else if (w < 3) delete weights[wk];
+    saveLocal(); markLog(id); markWeight(wk);
+  }
+  function lastTime(b, d, slug, w){
+    for (var k = b; k >= 1; k--){
+      for (var i = k === b ? Math.min(w, 3) - 1 : 2; i >= 0; i--){
+        var e = log[checkId(k, d, slug, i)];
+        if (e) return { v:e.v, r:e.r, b:k, w:i };
+      }
+      var old = weights[weightKey(k, d, slug)];
+      if (old && !newestLog(k, d, slug) && (k < b || w > 0)) return { v:old, b:k, w:k === b ? Math.min(w, 3) - 1 : 2 };
+    }
+    var s = SEED["d" + d + "-" + slug];
+    return s ? { v:s } : null;
+  }
+  function topReps(val){ // верхняя граница повторений; для секунд — null
+    if (/\d\s*с(?![а-яё])/i.test(val)) return null;
+    var m = val.match(/×\s*(\d+)(?:–(\d+))?/) || val.match(/(\d+)ПМ/);
+    return m ? parseInt(m[2] || m[1], 10) : null;
+  }
+  function stepOf(slug, v){ // null — тренажёр или блок: у каждого свои ступени
+    if (/^(barbell|smith|ez-bar|landmine|machine-plate-loaded)/.test(slug)) return 2.5;
+    if (/^(dumbbell|kettlebell)/.test(slug)) return v < 10 ? 1 : 2;
+    return null;
+  }
+  function weightTip(b, d, slug, w, role){
+    var val = BLOCKS[b-1].reps[role][w], L = lastTime(b, d, slug, w);
+    if (!L) return role === "core" || role === "hold" || w === 3 ? null :
+      { t:"Первый раз: возьми вес, с которым останется 2–3 повторения в запасе" };
+    var v = num(L.v), was = "Было " + String(L.v).replace(/[<>&"]/g, "") + (isNaN(v) ? "" : " кг");
+    if (isNaN(v)) return { t:was };
+    if (val.indexOf("тест") === 0) return { t:was + " · сегодня проверка: максимум на 5 чистых повторений" };
+    var st = stepOf(slug, v), back = slug === "machine-assisted-pull-up"; // противовес: меньше — тяжелее
+    function to(n, why){ return { v:kg(n), t:was + " · сегодня", s:kg(n) + " кг", why:why }; }
+    function near(x){ var n = Math.max(st, Math.round(x / st) * st); return n >= v ? Math.max(st, v - st) : n; }
+    if (w === 3){
+      if (st) return to(near(v * 0.8), "разгрузка");
+      return { t:was + " · сегодня", s:"около " + kg(Math.round(v * (back ? 1.2 : 0.8))) + " кг", why:"разгрузка" };
+    }
+    var a = topReps(val), p = L.b ? topReps(BLOCKS[L.b-1].reps[role][L.w]) : null, dr = a && p ? a - p : 0;
+    // выбор после прошлой тренировки важнее всего; без него вес меняем, только если повторений стало намного больше
+    var dir = L.r !== undefined ? L.r : (dr >= 3 ? -1 : 0);
+    var why = dr <= -2 ? "повторений меньше" : dr >= 2 ? "повторений больше" : "";
+    if (dir === 0) return { v:kg(v), t:was + " · сегодня", s:"столько же", why:why };
+    if (!st) return { t:was + " · сегодня", s:(back ? "противовес " : "") + "на ступень " + ((dir > 0) !== back ? "больше" : "меньше"), why:why };
+    if (dir > 0) return to(v + (dr <= -2 && L.r === 1 ? Math.max(st, Math.round(v * 0.05 / st) * st) : st), why);
+    return to(L.r === undefined ? near(v * 0.93) : Math.max(st, v - st), why);
+  }
+  function tipHtml(tip){ return tip.t + (tip.s ? " <b>" + tip.s + "</b>" : "") + (tip.why ? " · " + tip.why : ""); }
+  function rateHtml(id, w, val){
+    var e = log[id];
+    if (!e || w === 3 || val.indexOf("тест") === 0 || isNaN(num(e.v))) return "";
+    return '<div class="rate"><p>Вес в следующий раз:</p>' + [[1,"Прибавить"],[0,"Оставить"],[-1,"Сбавить"]].map(function(x){
+      return '<button type="button" data-rate="' + x[0] + '" data-log="' + id + '" aria-pressed="' + (e.r === x[0]) + '">' + x[1] + "</button>";
+    }).join("") + "</div>";
+  }
+
   function repStr(val, wIdx, suffix){
     var s = val + (suffix && val.indexOf("тест") !== 0 ? suffix : "");
     return wIdx === 3 ? s + " ↓" : s;
@@ -2125,28 +2223,27 @@
 
       var ctrl = document.createElement("div");
       ctrl.className = "ctrl";
-      var wk = weightKey(b, d, slug);
       var wrap = document.createElement("label");
       wrap.className = "wt-field";
       var inp = document.createElement("input");
       inp.type = "text"; inp.inputMode = "decimal"; inp.className = "wt-input";
-      inp.setAttribute("data-id", wk);
-      inp.placeholder = "вес";
+      var lid = checkId(b, d, slug, w), tip = weightTip(b, d, slug, w, role);
+      card.setAttribute("data-slug", slug);
+      if (tip){
+        var tipEl = document.createElement("p");
+        tipEl.className = "wt-tip"; tipEl.innerHTML = tipHtml(tip);
+        main.appendChild(tipEl);
+      }
+      inp.setAttribute("data-log", lid);
+      inp.placeholder = tip && tip.v ? tip.v : "вес";
+      if (tip && tip.v) inp.setAttribute("data-tip", tip.v);
       inp.setAttribute("aria-label", "Мой рабочий вес: " + name);
-      if (weights[wk] !== undefined) inp.value = weights[wk];
+      if (log[lid]) inp.value = log[lid].v;
       wrap.appendChild(inp);
       var unit = document.createElement("span");
       unit.className = "wt-unit"; unit.textContent = "кг";
       wrap.appendChild(unit);
       ctrl.appendChild(wrap);
-      var prev = prevWeight(b, d, slug);
-      if (prev){
-        var hint = document.createElement("span");
-        hint.className = "wt-hint";
-        hint.textContent = "было " + prev.v;
-        hint.title = "Вес из: " + prev.from;
-        ctrl.appendChild(hint);
-      }
       var rest = document.createElement("button");
       rest.type = "button"; rest.className = "rest-btn";
       rest.setAttribute("data-rest", ROLE_SEC[role]);
@@ -2163,6 +2260,7 @@
       done.setAttribute("aria-label", "Выполнено: " + name);
       done.innerHTML = CHECK_SVG;
       card.appendChild(done);
+      if (isDone) card.insertAdjacentHTML("beforeend", rateHtml(lid, w, val));
       if (busyOpen === id) card.insertAdjacentHTML("beforeend", busyPanel(base, ex, id, taken));
 
       cardsEl.appendChild(card);
@@ -2196,6 +2294,13 @@
       window.scrollTo(0, 0);
     }
   });
+  function updateRate(card){
+    var old = card.querySelector(".rate"); if (old) old.remove();
+    var slug = card.getAttribute("data-slug"), base = exercisesOf(sel.block)[sel.day-1].filter(function(x){
+      return checkId(sel.block, sel.day, x[0], sel.week) === card.getAttribute("data-card"); })[0];
+    if (card.classList.contains("is-done") && base)
+      card.insertAdjacentHTML("beforeend", rateHtml(checkId(sel.block, sel.day, slug, sel.week), sel.week, BLOCKS[sel.block-1].reps[base[2]][sel.week]));
+  }
   cardsEl.addEventListener("click", function(e){
     var doneBtn = e.target.closest(".done-btn");
     if (doneBtn){
@@ -2204,11 +2309,25 @@
       var on = !!checks[id];
       doneBtn.setAttribute("aria-pressed", on ? "true" : "false");
       var card = doneBtn.closest(".ex-card");
-      if (card) card.classList.toggle("is-done", on);
       saveLocal(); markCheck(id);
+      if (card){
+        card.classList.toggle("is-done", on);
+        // вес не вписан, но есть подсказка с числом: записываем её, поправить можно в поле
+        var wi = card.querySelector(".wt-input"), planned = wi && wi.getAttribute("data-tip");
+        if (on && planned && wi.value.trim() === ""){ wi.value = planned; setLog(sel.block, sel.day, card.getAttribute("data-slug"), sel.week, planned); }
+        updateRate(card);
+      }
       var p = dayProgress(sel.block, sel.week, sel.day);
       haptic(on && p.done === p.total ? "success" : "light");
       renderProgress();
+      return;
+    }
+    var rt = e.target.closest("[data-rate]");
+    if (rt){
+      var le = log[rt.getAttribute("data-log")], rv = parseInt(rt.getAttribute("data-rate"), 10);
+      if (le){ if (le.r === rv) delete le.r; else le.r = rv; }
+      saveLocal(); markLog(rt.getAttribute("data-log")); haptic("light");
+      updateRate(rt.closest(".ex-card"));
       return;
     }
     var bz = e.target.closest("[data-busy],[data-swap],[data-later]");
@@ -2464,9 +2583,17 @@
   document.addEventListener("input", function(e){
     var t = e.target;
     if (t && t.classList && t.classList.contains("wt-input")){
-      var id = t.getAttribute("data-id");
-      var v = t.value.trim();
+      var v = t.value.trim(), id = t.getAttribute("data-id");
+      if (t.hasAttribute("data-log")){ // вкладка «Тренировка»: вес именно этой тренировки
+        var card = t.closest(".ex-card");
+        setLog(sel.block, sel.day, card.getAttribute("data-slug"), sel.week, v);
+        updateRate(card);
+        return;
+      }
       if (v === "") delete weights[id]; else weights[id] = v;
+      // правка во вкладке «План» меняет и последнюю запись журнала
+      var pm = id.match(/^b(\d)-d(\d)-(.*)$/), nl = pm && newestLog(+pm[1], +pm[2], pm[3]);
+      if (nl){ if (v === "") delete log[nl]; else log[nl].v = v; markLog(nl); }
       saveLocal(); markWeight(id);
     }
   });
@@ -2528,13 +2655,15 @@
             // берём облако за основу и кладём поверх локальные значения
             Object.keys(checks).forEach(function(k){ u.c[k] = checks[k]; markCheck(k); });
             Object.keys(weights).forEach(function(k){ u.w[k] = weights[k]; markWeight(k); });
+            Object.keys(log).forEach(function(k){ u.l[k] = log[k]; markLog(k); });
           }
-          checks = u.c; weights = u.w;
+          checks = u.c; weights = u.w; log = u.l;
           saveLocal();
         } else {
           // первый запуск в Telegram: переносим то, что было сохранено в этом браузере
           Object.keys(checks).forEach(markCheck);
           Object.keys(weights).forEach(markWeight);
+          Object.keys(log).forEach(markLog);
         }
         setSync(true);
         if (started){ show(views.plan.hidden ? (views.food.hidden ? "workout" : "food") : "plan"); }
