@@ -778,6 +778,13 @@
   .busy .busy-later{ width:100%; background:none; }
   .busy-tag{ font-size:0.78rem; color:var(--text-soft); margin-top:0.15rem; }
   .ex-anim .no-fig{ display:flex; align-items:center; justify-content:center; width:100%; height:100%; min-height:56px; font-size:1.5rem; }
+  .wt-tip{ margin:0.5rem 0 0; font-size:0.88rem; line-height:1.35; color:var(--text-soft); }
+  .wt-tip b{ color:var(--text); font-weight:700; }
+  .rate{ grid-column:1 / -1; border-top:1px solid var(--border); padding-top:0.6rem; display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0.4rem; }
+  .rate p{ grid-column:1 / -1; margin:0; font-size:0.86rem; color:var(--text-soft); }
+  .rate button{ appearance:none; -webkit-appearance:none; font:inherit; font-size:0.86rem; font-weight:600; cursor:pointer; min-height:44px; padding:0.4rem 0.2rem; border:1px solid var(--border); border-radius:999px; background:var(--surface-2); color:var(--text); }
+  .rate button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--surface); }
+  .rate button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
   /* светлое пастельное оформление, одинаковое в любой теме Telegram */
   :root[data-theme="light"]{ color-scheme:light;
     --bg:#FBF1EE; --surface:#FFFCFA; --surface-2:#F6E3DF; --border:#EBD3CE; --text:#4A3339; --text-soft:#755A61; --text-faint:#8C6F76;
@@ -827,7 +834,8 @@
     <section id="view-tips" role="tabpanel" hidden>
       <div class="callout"><h3>Как усложнять</h3>
         <p>Заканчивай подход, когда могла бы сделать ещё 2–4 повторения с чистой техникой.</p>
-        <p>Сначала чище техника и медленнее темп, потом резинка потуже или гантели на 1 кг тяжелее, потом ещё один подход.</p></div>
+        <p>Сначала чище техника и медленнее темп, потом резинка потуже или гантели на 1–2 кг тяжелее, потом ещё один подход.</p>
+        <p>После упражнения с весом отметь «Прибавить», если было легко и чисто, «Оставить» или «Сбавить», если тяжело. В следующий раз приложение напомнит прошлый вес и подскажет новый.</p></div>
       <div class="callout"><h3>Рельеф без жёсткости</h3>
         <p>Форму дают умеренная нагрузка, достаточно еды и белка, сон и регулярность. Урезать еду и добавлять изнурительное кардио не нужно.</p></div>
       <div class="callout"><h3>Дни цикла</h3>
@@ -1391,18 +1399,21 @@
   function haptic(ok){ if (inTG && TG.HapticFeedback) try { ok ? TG.HapticFeedback.notificationOccurred("success") : TG.HapticFeedback.impactOccurred("light"); } catch(e) {} }
 
   // ---- данные: checks {"a-hip_thrust":1}, weights {"hip_thrust":"20"}, hist ["a20261228"]
+  // log {last:{"hip_thrust":["20",1]}, now:{"a-hip_thrust":["22",0]}}: вес и выбор (1 прибавить, 0 оставить, -1 сбавить);
+  // now — текущая тренировка, по кнопке «Завершить» переходит в last. weights — старые записи, только читаются
   var ORDER = DATA.workouts.filter(function(w){ return w.key !== "light"; }).map(function(w){ return w.key; });
   function byKey(k){ return DATA.workouts.filter(function(w){ return w.key === k; })[0]; }
   function cleanHist(a){ var seen = {}; return a.filter(function(x){ var ok = /^(a|b|c|light)\d{8}$/.test(x) && !seen[x]; seen[x] = 1; return ok; })
     .map(function(x, i){ return [x.slice(-8), i, x]; }).sort(function(p, q){ return p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] - q[1]; }).map(function(p){ return p[2]; }).slice(-250); }
-  var S = { checks:{}, weights:{}, hist:[], busy:{} }, KEYS = ["her_checks","her_weights","her_hist","her_busy"], dirty = false;
+  var S = { checks:{}, weights:{}, hist:[], busy:{}, log:{ last:{}, now:{} } }, KEYS = ["her_checks","her_weights","her_hist","her_busy","her_log"], dirty = false;
   function parse(v, d){ try { return v ? JSON.parse(v) || d : d; } catch(e) { return d; } }
-  function read(get){ return { checks:parse(get(KEYS[0]), {}), weights:parse(get(KEYS[1]), {}), hist:parse(get(KEYS[2]), []), busy:parse(get(KEYS[3]), {}) }; }
+  function readLog(v){ var o = parse(v, {}); return { last:o.last || {}, now:o.now || {} }; }
+  function read(get){ return { checks:parse(get(KEYS[0]), {}), weights:parse(get(KEYS[1]), {}), hist:parse(get(KEYS[2]), []), busy:parse(get(KEYS[3]), {}), log:readLog(get(KEYS[4])) }; }
   if (!preview) try { S = read(function(k){ return localStorage.getItem(k); }); dirty = localStorage.getItem("her_dirty") === "1"; } catch(e) {}
   var cloud = (!preview && inTG && TG.CloudStorage && TG.isVersionAtLeast && TG.isVersionAtLeast("6.9")) ? TG.CloudStorage : null, cloudReady = false;
   function save(done){
     if (preview) return;
-    var vals = [JSON.stringify(S.checks), JSON.stringify(S.weights), JSON.stringify(S.hist), JSON.stringify(S.busy)];
+    var vals = [JSON.stringify(S.checks), JSON.stringify(S.weights), JSON.stringify(S.hist), JSON.stringify(S.busy), JSON.stringify(S.log)];
     try { KEYS.forEach(function(k, i){ localStorage.setItem(k, vals[i]); }); localStorage.setItem("her_dirty", "1"); } catch(e) {}
     if (!cloud || !cloudReady) { if (done) done(); return; }
     var left = KEYS.length, bad = false;
@@ -1442,6 +1453,29 @@
     });
     var l = el("button", "busy-later", "Сделаю позже, в конец списка"); l.type = "button"; l.setAttribute("data-later", id); x.appendChild(l);
     return x;
+  }
+
+  // ---- подсказка веса: прошлый раз + её выбор после него
+  function num(v){ return /^\d{1,3}(,\d{1,2})?$/.test(v || "") ? parseFloat(v.replace(",", ".")) : 0; }
+  function kg(n){ return String(Math.round(n * 100) / 100).replace(".", ","); }
+  function tip(i){
+    var L = S.log.last[i.id] || (S.weights[i.id] ? [S.weights[i.id]] : null), v = L ? num(L[0]) : 0;
+    if (!v) return { t:"Первый раз: возьми вес, с которым останется 2–4 повторения в запасе" };
+    var slug = i.url.split("/").pop(), was = "Было " + kg(v) + " кг · сегодня ", dir = L[1] || 0;
+    if (!dir) return { t:was, b:"столько же", v:kg(v) };
+    var st = /^barbell/.test(slug) ? 2.5 : /^(dumbbell|single-legged)/.test(slug) ? (v < 10 || (dir < 0 && v <= 10) ? 1 : 2) : 0;
+    if (st) return v + dir * st > 0 ? { t:was, b:kg(v + dir * st) + " кг", v:kg(v + dir * st) } : { t:was, b:"столько же", v:kg(v) };
+    // тренажёр или блок: ступени у всех разные; в гравитроне противовес, меньше — тяжелее
+    var back = slug === "machine-assisted-pull-up";
+    return { t:was, b:(back ? "противовес " : "") + "на ступень " + ((dir > 0) !== back ? "больше" : "меньше") };
+  }
+  function rate(card){
+    var old = card.querySelector(".rate"); if (old) old.remove();
+    var inp = card.querySelector("[data-w]"), e = inp && S.log.now[inp.getAttribute("data-w")];
+    if (!e || preview || !card.classList.contains("is-done")) return;
+    var x = el("div", "rate"); x.appendChild(el("p", "", "Вес в следующий раз:"));
+    [[1,"Прибавить"],[0,"Оставить"],[-1,"Сбавить"]].forEach(function(a){ var b = el("button", "", a[1]); b.type = "button"; b.setAttribute("data-rate", a[0]); b.setAttribute("aria-pressed", String(e[1] === a[0])); x.appendChild(b); });
+    card.appendChild(x);
   }
 
   // ---- вид
@@ -1494,14 +1528,16 @@
       if (i !== base) m.appendChild(el("div", "busy-tag", "Сегодня вместо: " + base.name));
       var ctrl = el("div", "ctrl");
       if (i.weight) {
-        var l = el("label", "wt-field"), inp = el("input"); inp.type = "text"; inp.inputMode = "decimal"; inp.placeholder = "вес"; inp.maxLength = 6; inp.value = S.weights[i.id] || ""; inp.disabled = preview;
-        inp.setAttribute("data-w", i.id); inp.setAttribute("aria-label", "Вес: " + i.name); l.appendChild(inp); l.appendChild(el("span", "wt-unit", "кг")); ctrl.appendChild(l);
+        var tp = tip(i), nk = sel + "-" + i.id, te = el("p", "wt-tip", tp.t); if (tp.b) te.appendChild(el("b", "", tp.b)); m.appendChild(te);
+        var l = el("label", "wt-field"), inp = el("input"); inp.type = "text"; inp.inputMode = "decimal"; inp.placeholder = tp.v || "вес"; inp.maxLength = 6; inp.value = (S.log.now[nk] || [""])[0]; inp.disabled = preview;
+        inp.setAttribute("data-w", nk); if (tp.v) inp.setAttribute("data-tip", tp.v); inp.setAttribute("aria-label", "Вес: " + i.name); l.appendChild(inp); l.appendChild(el("span", "wt-unit", "кг")); ctrl.appendChild(l);
       }
       if (i.rest) { var r = el("button", "rest-btn", "⏱ отдых " + fmt(i.rest)); r.type = "button"; r.setAttribute("data-rest", i.rest); r.setAttribute("data-name", i.name); ctrl.appendChild(r); }
       if (ctrl.childNodes.length) m.appendChild(ctrl);
       c.appendChild(m);
       var d = el("button", "done-btn"); d.type = "button"; d.setAttribute("data-id", id); d.setAttribute("aria-pressed", String(on)); d.setAttribute("aria-label", "Выполнено: " + i.name); d.disabled = preview;
       d.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'; c.appendChild(d);
+      rate(c);
       if (busyOpen === id && !on) c.appendChild(busyPanel(w, base, id, i));
       if (open === id) {
         var x = el("div", "how"); x.appendChild(fig(i.fig)); var t = el("div"); t.appendChild(el("p", "", i.how)); t.appendChild(el("p", "", "Замена: " + i.swap + "."));
@@ -1524,17 +1560,27 @@
     if (a) { if (inTG && TG.openLink) { e.preventDefault(); try { TG.openLink(a.href); } catch(err) { window.open(a.href, "_blank"); } } return; }
     var b = e.target.closest("button"); if (!b) return; var id;
     if ((id = b.getAttribute("data-how"))) { open = open === id ? null : id; render(); }
-    else if ((id = b.getAttribute("data-id"))) { if (S.checks[id]) delete S.checks[id]; else S.checks[id] = 1; haptic(); save(); render(); }
+    else if ((id = b.getAttribute("data-id"))) {
+      var wi = b.closest(".ex-card").querySelector("[data-w]"), wk = wi && wi.getAttribute("data-w"), N = S.log.now;
+      if (S.checks[id]) { delete S.checks[id]; if (wk && N[wk] && N[wk][2]) delete N[wk]; } // вес, вписанный подсказкой, убираем вместе с галочкой
+      else { S.checks[id] = 1; if (wk && !N[wk] && wi.getAttribute("data-tip")) N[wk] = [wi.getAttribute("data-tip"), null, 1]; }
+      haptic(); save(); render();
+    }
+    else if (b.hasAttribute("data-rate")) { var cd = b.closest(".ex-card"), le = S.log.now[cd.querySelector("[data-w]").getAttribute("data-w")], rv = +b.getAttribute("data-rate"); if (le) le[1] = le[1] === rv ? null : rv; haptic(); save(); rate(cd); }
     else if ((id = b.getAttribute("data-busy"))) { busyOpen = busyOpen === id ? null : id; render(); }
     else if ((id = b.getAttribute("data-swap"))) { var to = b.getAttribute("data-to"); if (to) busy().swap[id] = to; else delete busy().swap[id]; busyOpen = null; haptic(); save(); render(); }
     else if ((id = b.getAttribute("data-later"))) { var q = busy(); q.later = q.later.filter(function(x){ return x !== id; }).concat(id); busyOpen = null; haptic(); save(); render(); }
     else if (b.hasAttribute("data-rest")) startTimer(+b.getAttribute("data-rest"), b.getAttribute("data-name"));
   });
-  $("cards").addEventListener("change", function(e){ var id = e.target.getAttribute("data-w"); if (!id) return; var v = e.target.value.trim().replace(".", ",");
-    if (/^\d{1,3}(,\d{1,2})?$/.test(v)) S.weights[id] = v; else delete S.weights[id]; e.target.value = S.weights[id] || ""; save(); });
+  function setWeight(inp){ var k = inp.getAttribute("data-w"), v = inp.value.trim().replace(".", ","), e = S.log.now[k];
+    if (num(v)) { if (!e || e[0] !== v) S.log.now[k] = [v, e ? e[1] : null]; } else delete S.log.now[k]; }
+  $("cards").addEventListener("input", function(e){ if (e.target.hasAttribute("data-w")) { setWeight(e.target); rate(e.target.closest(".ex-card")); } });
+  $("cards").addEventListener("change", function(e){ if (!e.target.hasAttribute("data-w")) return; setWeight(e.target);
+    e.target.value = (S.log.now[e.target.getAttribute("data-w")] || [""])[0]; save(); });
   $("finish").addEventListener("click", function(){
     var k = sel, d = stamp(new Date()); S.hist = cleanHist(S.hist.concat(k + d));
     Object.keys(S.checks).forEach(function(x){ if (x.indexOf(k + "-") === 0) delete S.checks[x]; });
+    Object.keys(S.log.now).forEach(function(x){ if (x.indexOf(k + "-") !== 0) return; var e = S.log.now[x]; S.log.last[x.slice(k.length + 1)] = e[1] === null ? [e[0]] : [e[0], e[1]]; delete S.log.now[x]; });
     S.busy = {}; busyOpen = null; haptic(true); sel = nextKey(); open = null; render(); window.scrollTo(0, 0);
     save(function(){ if (inTG) try { TG.showAlert("Записано, отличная работа! В чате нажми «Начать», чтобы бот тоже это запомнил.", function(){ TG.openTelegramLink("https://t.me/" + BOT + "?start=done_" + k + "_" + d); }); } catch(e) {} });
   });
@@ -1557,7 +1603,7 @@
     try { cloud.getItems(KEYS, function(err, v){
       clearTimeout(giveUp); if (started) return; if (err) return start(false);
       var c = read(function(k){ return v && v[k]; }); c.hist = c.hist.concat(S.hist);
-      if (dirty) { c.checks = S.checks; c.weights = Object.assign(c.weights, S.weights); c.busy = S.busy; }
+      if (dirty) { c.checks = S.checks; c.weights = Object.assign(c.weights, S.weights); c.busy = S.busy; c.log = { last:Object.assign(c.log.last, S.log.last), now:S.log.now }; }
       S = c; cloudReady = true; start(true); if (dirty) save();
     }); } catch(e) { clearTimeout(giveUp); start(false); }
   } else start(false);
