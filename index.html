@@ -809,7 +809,6 @@
       <p class="day-note" id="w-note" hidden></p>
       <div class="next-box" id="w-next" hidden>
         <p class="nx-text"></p>
-        <p class="nx-hint">Чтобы бот тоже перешёл дальше, нажми «🏁 Отметить всю тренировку» в его сообщении с этой тренировкой.</p>
         <button type="button" class="nx-btn">Открыть следующую →</button>
       </div>
     </section>
@@ -1741,14 +1740,14 @@
   }
 
   // ---------------------------------------------------------------------
-  // Какая тренировка открыта по умолчанию: та, что прислал бот
-  // (?week=&day= в адресе), иначе — первая по порядку, где ещё не все
+  // Какая тренировка открыта по умолчанию: следующая после последней
+  // полностью отмеченной, но не раньше той, что прислал бот
+  // (?week=&day= в адресе); без адреса от бота — первая по порядку, где ещё не все
   // упражнения отмечены. Календарь не учитывается: пропущенный день
   // ничего не сдвигает.
   // ---------------------------------------------------------------------
   var DOW_LABEL = ["День 1","День 2","День 3","День 4"];
   var params = new URLSearchParams(location.search);
-  var fromBot = false;
   var nextPos = 0; // 0..95 — «текущая» тренировка
   var sel = null;
 
@@ -1758,8 +1757,9 @@
   function pickDefault(){
     var pWeek = parseInt(params.get("week"), 10), pDay = parseInt(params.get("day"), 10);
     if (pWeek >= 1 && pWeek <= 24 && pDay >= 1 && pDay <= 4){
-      fromBot = true;
       nextPos = (pWeek - 1) * 4 + (pDay - 1);
+      // бот даёт только точку отсчёта: дальше ведёт сам дневник, по последней полностью отмеченной тренировке
+      for (var q = 95; q >= nextPos; q--){ if (workoutDone(q)){ nextPos = Math.min(95, q + 1); break; } }
     } else {
       nextPos = 95;
       for (var p = 0; p < 96; p++){ if (!workoutDone(p)){ nextPos = p; break; } }
@@ -2019,7 +2019,7 @@
       return;
     }
     headTitle.textContent = "Блок " + x.block + " · " + B.name;
-    headSub.textContent = (fromBot ? "Следующая по боту: " : "Следующая: ") + "тренировка " + (nextPos + 1) + " из 96 · неделя " + gw + " · " + B.phases[x.week];
+    headSub.textContent = "Следующая: " + "тренировка " + (nextPos + 1) + " из 96 · неделя " + gw + " · " + B.phases[x.week];
   }
 
   function renderWorkoutControls(){
