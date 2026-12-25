@@ -710,6 +710,18 @@
     padding:0.3rem 0.65rem;
   }
   .rest-btn:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+  /* «Занято»: замена упражнения на сегодня */
+  .busy-btn{ appearance:none; -webkit-appearance:none; border:0; background:none; padding:0.2rem 0; margin:0; cursor:pointer; color:var(--accent); text-decoration:underline; text-underline-offset:3px; white-space:nowrap; font:inherit; font-weight:700; }
+  .busy-btn:focus-visible,.busy button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+  .busy{ grid-column:1 / -1; border-top:1px solid var(--border); padding-top:0.65rem; font-size:0.88rem; }
+  .busy p{ margin:0 0 0.5rem; color:var(--text-soft); }
+  .busy-row{ display:flex; align-items:center; gap:0.7rem; margin-bottom:0.45rem; }
+  .busy button{ appearance:none; -webkit-appearance:none; font:inherit; font-weight:600; text-align:left; cursor:pointer; padding:0.6rem 0.75rem; min-height:44px; border:1px solid var(--border); border-radius:12px; background:var(--surface-2); color:var(--text); }
+  .busy-row button{ flex:1; min-width:0; }
+  .busy .busy-later{ width:100%; background:none; }
+  .busy-tag{ font-size:0.78rem; color:var(--text-soft); margin-top:0.15rem; }
+  .ex-anim .no-fig{ display:flex; align-items:center; justify-content:center; width:100%; height:100%; min-height:56px; font-size:1.5rem; }
+  .ex-card.is-done .busy, .ex-card.is-done .busy-wrap{ display:none; }
   .done-btn{
     appearance:none; -webkit-appearance:none; cursor:pointer;
     width:2.6rem; height:2.6rem; border-radius:50%;
@@ -1785,6 +1797,186 @@
     return Math.round(secs / 60 / 5) * 5;
   }
 
+  // «Занято»: замены на те же мышцы, если тренажёр занят.
+  // slug упражнения плана: список slug замен. SUBS — название, рисунок, приписка к подходам.
+  var SUBS = {
+    "smith-machine-bench-press":["Жим лёжа в Смите","bench-press"],
+    "dumbbell-bench-press":["Жим гантелей лёжа","bench-press"],
+    "machine-chest-press":["Жим от груди в тренажёре",""],
+    "dumbbell-row-bilateral":["Тяга двух гантелей в наклоне","row-bent"],
+    "machine-neutral-row":["Горизонтальная тяга в тренажёре",""],
+    "machine-chest-supported-t-bar-row":["Тяга Т-грифа с упором грудью",""],
+    "machine-seated-cable-row":["Тяга горизонтального блока сидя","cable-row"],
+    "dumbbell-single-arm-row":["Тяга гантели в наклоне одной рукой","row-single","/рука"],
+    "barbell-incline-bench-press":["Жим штанги на наклонной скамье","incline-press"],
+    "dumbbell-incline-bench-press":["Жим гантелей на наклонной скамье","incline-press"],
+    "machine-plate-loaded-incline-chest-press":["Наклонный жим в рычажном тренажёре",""],
+    "cable-pec-fly":["Сведение рук в кроссовере","pec-deck"],
+    "machine-pec-fly":["Сведение рук в тренажёре «бабочка»","pec-deck"],
+    "dumbbell-chest-fly":["Разведение гантелей лёжа","fly"],
+    "machine-pulldown":["Тяга верхнего блока к груди","pulldown"],
+    "machine-assisted-pull-up":["Подтягивания в гравитроне","pulldown"],
+    "machine-plate-loaded-pulldown":["Тяга сверху в рычажном тренажёре","pulldown"],
+    "pull-ups":["Подтягивания",""],
+    "cable-rope-lat-prayer":["Тяга прямыми руками на верхнем блоке",""],
+    "dumbbell-seated-overhead-press":["Жим гантелей сидя (плечи)","shoulder-press"],
+    "dumbbell-seated-arnold-press":["Жим Арнольда сидя","shoulder-press"],
+    "machine-overhand-overhead-press":["Жим в тренажёре (плечи)","shoulder-press-machine"],
+    "barbell-overhead-press":["Жим штанги стоя",""],
+    "dumbbell-lateral-raise":["Разведение гантелей в стороны","lateral-raise"],
+    "cable-low-single-arm-lateral-raise":["Отведение руки в сторону на нижнем блоке","lateral-raise","/рука"],
+    "machine-standing-lateral-raise":["Разведение рук в тренажёре","lateral-raise"],
+    "dumbbell-curl":["Подъём гантелей на бицепс","curl"],
+    "ez-bar-curl":["Подъём EZ-штанги на бицепс","curl"],
+    "cable-bar-curl":["Подъём на бицепс на нижнем блоке","curl"],
+    "machine-bicep-curl":["Сгибание рук в тренажёре",""],
+    "cable-rope-hammer-curl":["Молотки с канатом на блоке","curl"],
+    "ez-bar-reverse-curl":["Подъём EZ-штанги обратным хватом","curl"],
+    "cable-bar-reverse-grip-curl":["Подъём обратным хватом на блоке","curl"],
+    "dumbbell-reverse-curl":["Подъём гантелей обратным хватом","curl"],
+    "machine-tricep-pushdown":["Разгибание рук в тренажёре",""],
+    "dumbbell-skullcrusher":["Французский жим с гантелями лёжа",""],
+    "bench-dips":["Отжимания от скамьи (трицепс)",""],
+    "cable-rope-overhead-tricep-extension":["Разгибание рук из-за головы на блоке","overhead-extension"],
+    "dumbbell-seated-overhead-tricep-extension":["Разгибание рук с гантелью из-за головы","overhead-extension"],
+    "ez-bar-overhead-tricep-extension":["Разгибание рук с EZ-штангой из-за головы","overhead-extension"],
+    "barbell-wrist-curl":["Сгибание запястий со штангой","wrist-curl"],
+    "dumbbell-wrist-curl":["Сгибание запястий с гантелями","wrist-curl"],
+    "cable-wrist-curl":["Сгибание запястий на блоке","wrist-curl"],
+    "cable-wrist-extension":["Разгибание запястий на блоке","wrist-extension"],
+    "smith-machine-squat":["Приседания в Смите","squat"],
+    "machine-hack-squat":["Гакк-приседания в тренажёре",""],
+    "dumbbell-goblet-squat":["Приседания с гантелью у груди",""],
+    "machine-horizontal-leg-press":["Горизонтальный жим ногами","leg-press"],
+    "dumbbell-step-up":["Зашагивания на скамью с гантелями","step-up","/нога"],
+    "dumbbell-alternating-reverse-lunge":["Выпады назад с гантелями","lunge","/нога"],
+    "dumbbell-bulgarian-split-squat":["Болгарские сплит-приседания","split-squat","/нога"],
+    "dumbbell-split-squat":["Сплит-приседания с гантелями","","/нога"],
+    "cable-standing-leg-extension":["Разгибание ноги на блоке стоя","","/нога"],
+    "dumbbell-heels-up-goblet-squat":["Приседания с гантелью, пятки на блинах",""],
+    "smith-machine-calf-raise":["Подъём на носки в Смите","calf-standing"],
+    "dumbbell-calf-raise":["Подъём на носки с гантелями","calf-standing"],
+    "machine-horizontal-leg-press-calf-raise":["Подъём на носки в жиме ногами",""],
+    "dumbbell-seated-calf-raise":["Подъём на носки сидя с гантелями","calf-seated"],
+    "barbell-seated-calf-raise":["Подъём на носки сидя со штангой","calf-seated"],
+    "barbell-shrug":["Шраги со штангой","shrug"],
+    "machine-standing-shrug":["Шраги в тренажёре","shrug"],
+    "cable-30-degree-shrug":["Шраги на блоке",""],
+    "forearm-plank":["Пресс: планка","plank"],
+    "hand-plank":["Пресс: планка на прямых руках",""],
+    "elbow-side-plank":["Пресс: боковая планка","side-plank","/сторона"],
+    "dumbbell-upright-row":["Протяжка с гантелями","upright-row"],
+    "cable-upright-row":["Протяжка на нижнем блоке","upright-row"],
+    "machine-reverse-fly":["Обратные разведения в тренажёре","rear-fly"],
+    "dumbbell-rear-delt-fly":["Разведение гантелей в наклоне",""],
+    "cable-bar-face-pull":["Тяга к лицу на блоке (face pull)","face-pull"],
+    "band-face-pull":["Тяга резинки к лицу","face-pull"],
+    "russian-twist":["Пресс: русские скручивания","","/сторона"],
+    "bicycle-crunch":["Пресс: «велосипед»","","/сторона"],
+    "cable-kneeling-oblique-crunch":["Пресс: косые скручивания на блоке","","/сторона"],
+    "dumbbell-romanian-deadlift":["Румынская тяга с гантелями","hip-hinge"],
+    "cable-bar-romanian-deadlift":["Румынская тяга на нижнем блоке",""],
+    "landmine-romanian-deadlift":["Румынская тяга с упором штанги",""],
+    "smith-machine-hip-thrust":["Ягодичный мост в Смите","hip-thrust"],
+    "dumbbell-hip-thrust":["Ягодичный мост с гантелью","hip-thrust"],
+    "machine-plate-loaded-hip-thrust":["Ягодичный мост в тренажёре",""],
+    "machine-hamstring-curl":["Сгибание ног лёжа в тренажёре","leg-curl"],
+    "machine-seated-leg-curl":["Сгибание ног сидя в тренажёре","leg-curl"],
+    "machine-standing-hamstring-curl":["Сгибание ноги стоя в тренажёре","","/нога"],
+    "stability-ball-hamstring-curl":["Сгибание ног с фитболом",""],
+    "machine-back-extension":["Разгибание спины в тренажёре",""],
+    "cable-pull-through":["Протяжка на нижнем блоке между ног",""],
+    "machine-reverse-hyperextension":["Обратная гиперэкстензия",""],
+    "hanging-knee-raises":["Пресс: подъём коленей в висе","hanging-raise"],
+    "laying-leg-raises":["Пресс: подъём ног лёжа","leg-raise"],
+    "reverse-crunch":["Пресс: обратные скручивания",""],
+    "cable-rope-kneeling-crunch":["Пресс: скручивания на блоке","cable-crunch"],
+    "kettlebell-farmers-carry":["Прогулка фермера с гирями","farmer"],
+    "dead-hang":["Вис на перекладине",""]
+  };
+  var SWAPS = {
+    "barbell-bench-press":["dumbbell-bench-press","smith-machine-bench-press","machine-chest-press"],
+    "barbell-bent-over-row":["dumbbell-row-bilateral","machine-chest-supported-t-bar-row","machine-seated-cable-row"],
+    "dumbbell-incline-bench-press":["barbell-incline-bench-press","machine-plate-loaded-incline-chest-press"],
+    "barbell-incline-bench-press":["dumbbell-incline-bench-press","machine-plate-loaded-incline-chest-press"],
+    "machine-pec-fly":["cable-pec-fly","dumbbell-chest-fly"],
+    "cable-pec-fly":["machine-pec-fly","dumbbell-chest-fly"],
+    "machine-pulldown":["machine-assisted-pull-up","pull-ups","machine-plate-loaded-pulldown"],
+    "machine-assisted-pull-up":["machine-pulldown","pull-ups","cable-rope-lat-prayer"],
+    "dumbbell-seated-overhead-press":["machine-overhand-overhead-press","dumbbell-seated-arnold-press","barbell-overhead-press"],
+    "machine-overhand-overhead-press":["dumbbell-seated-overhead-press","barbell-overhead-press"],
+    "dumbbell-lateral-raise":["cable-low-single-arm-lateral-raise","machine-standing-lateral-raise"],
+    "cable-low-single-arm-lateral-raise":["dumbbell-lateral-raise","machine-standing-lateral-raise"],
+    "dumbbell-curl":["ez-bar-curl","cable-bar-curl","machine-bicep-curl"],
+    "dumbbell-hammer-curl":["cable-rope-hammer-curl","ez-bar-reverse-curl"],
+    "cable-bar-curl":["ez-bar-curl","dumbbell-curl","machine-bicep-curl"],
+    "barbell-reverse-curl":["ez-bar-reverse-curl","cable-bar-reverse-grip-curl","dumbbell-reverse-curl"],
+    "cable-rope-pushdown":["machine-tricep-pushdown","dumbbell-skullcrusher","bench-dips"],
+    "cable-bar-pushdown":["machine-tricep-pushdown","dumbbell-skullcrusher","bench-dips"],
+    "dumbbell-seated-overhead-tricep-extension":["cable-rope-overhead-tricep-extension","ez-bar-overhead-tricep-extension"],
+    "cable-rope-overhead-tricep-extension":["dumbbell-seated-overhead-tricep-extension","ez-bar-overhead-tricep-extension"],
+    "barbell-wrist-curl":["dumbbell-wrist-curl","cable-wrist-curl"],
+    "dumbbell-wrist-curl":["barbell-wrist-curl","cable-wrist-curl"],
+    "dumbbell-wrist-extension":["cable-wrist-extension","dumbbell-reverse-curl"],
+    "barbell-squat":["smith-machine-squat","machine-hack-squat","dumbbell-goblet-squat"],
+    "machine-leg-press":["machine-horizontal-leg-press","machine-hack-squat","dumbbell-goblet-squat"],
+    "dumbbell-step-up":["dumbbell-alternating-reverse-lunge","dumbbell-bulgarian-split-squat","dumbbell-split-squat"],
+    "dumbbell-alternating-reverse-lunge":["dumbbell-step-up","dumbbell-bulgarian-split-squat","dumbbell-split-squat"],
+    "machine-leg-extension":["cable-standing-leg-extension","dumbbell-heels-up-goblet-squat"],
+    "machine-standing-calf-raises":["smith-machine-calf-raise","dumbbell-calf-raise","machine-horizontal-leg-press-calf-raise"],
+    "machine-seated-calf-raises":["dumbbell-seated-calf-raise","barbell-seated-calf-raise"],
+    "dumbbell-shrug":["barbell-shrug","machine-standing-shrug","cable-30-degree-shrug"],
+    "forearm-plank":["hand-plank","elbow-side-plank"],
+    "elbow-side-plank":["forearm-plank","hand-plank"],
+    "dumbbell-single-arm-row":["machine-seated-cable-row","machine-neutral-row","machine-chest-supported-t-bar-row"],
+    "machine-seated-cable-row":["dumbbell-single-arm-row","machine-neutral-row","machine-chest-supported-t-bar-row"],
+    "barbell-upright-row":["dumbbell-upright-row","cable-upright-row","machine-standing-lateral-raise"],
+    "machine-reverse-fly":["cable-bar-face-pull","dumbbell-rear-delt-fly"],
+    "cable-bar-face-pull":["machine-reverse-fly","dumbbell-rear-delt-fly","band-face-pull"],
+    "oblique-crunch":["bicycle-crunch","russian-twist","cable-kneeling-oblique-crunch"],
+    "barbell-romanian-deadlift":["dumbbell-romanian-deadlift","landmine-romanian-deadlift","cable-bar-romanian-deadlift"],
+    "barbell-hip-thrust":["smith-machine-hip-thrust","dumbbell-hip-thrust","machine-plate-loaded-hip-thrust"],
+    "dumbbell-bulgarian-split-squat":["dumbbell-step-up","dumbbell-alternating-reverse-lunge","dumbbell-split-squat"],
+    "machine-seated-leg-curl":["machine-hamstring-curl","machine-standing-hamstring-curl","stability-ball-hamstring-curl"],
+    "machine-hamstring-curl":["machine-seated-leg-curl","machine-standing-hamstring-curl","stability-ball-hamstring-curl"],
+    "machine-45-degree-back-extension":["machine-back-extension","machine-reverse-hyperextension","cable-pull-through"],
+    "hanging-knee-raises":["laying-leg-raises","reverse-crunch","cable-rope-kneeling-crunch"],
+    "laying-leg-raises":["hanging-knee-raises","reverse-crunch","cable-rope-kneeling-crunch"],
+    "dumbbell-farmer-walk":["kettlebell-farmers-carry","dead-hang"]
+  };
+
+  // Выбор действует только сегодня: {d:"2026-12-28", swap:{id отметки: slug}, later:[id отметки]}
+  var LS_B = "iron-app-busy-v1", busyState = loadLocal(LS_B), busyOpen = null;
+  function dayStamp(){ var n = new Date(); return n.getFullYear() + "-" + (n.getMonth() + 1) + "-" + n.getDate(); }
+  function busy(){ var d = dayStamp(); if (busyState.d !== d) busyState = { d:d, swap:{}, later:[] }; return busyState; }
+  function saveBusy(){
+    var v = JSON.stringify(busy());
+    try { localStorage.setItem(LS_B, v); } catch(e) {}
+    if (cloud) try { cloud.setItem("busy", v, function(){}); } catch(e) {}
+  }
+  function loadBusy(){
+    if (!cloud) return;
+    try { cloud.getItem("busy", function(err, v){
+      var o = null; try { o = v ? JSON.parse(v) : null; } catch(e) {}
+      if (err || !o || o.d !== dayStamp() || !o.swap || !o.later || busyState.d === o.d) return;
+      busyState = o; if (sel && !wView.hidden) renderWorkout();
+    }); } catch(e) {}
+  }
+  function shownEx(ex, id){
+    var s = busy().swap[id], q = SUBS[s];
+    return q && (SWAPS[ex[0]] || []).indexOf(s) >= 0 ? [s, q[0], ex[2], q[1], q[2] || ""] : ex;
+  }
+  function busyPanel(ex, cur, id, taken){
+    var h = '<div class="busy"><p>Заменить только на сегодня:</p>';
+    function row(slug, label, to){
+      h += '<div class="busy-row"><button type="button" data-swap="' + id + '" data-to="' + to + '">' + label + '</button>' +
+        '<a class="demo-link" href="' + MW + slug + '" target="_blank" rel="noopener">техника ↗</a></div>';
+    }
+    if (cur !== ex) row(ex[0], "Вернуть: " + ex[1], "");
+    SWAPS[ex[0]].forEach(function(s){ if (taken.indexOf(s) < 0) row(s, SUBS[s][0], s); });
+    return h + '<button type="button" class="busy-later" data-later="' + id + '">Сделаю позже, в конец списка</button></div>';
+  }
+
   function exercisesOf(b){ return SETS[BLOCKS[b-1].set]; }
   function checkId(b, d, slug, w){ return "b" + b + "-d" + d + "-" + slug + "-w" + w; }
   function weightKey(b, d, slug){ return "b" + b + "-d" + d + "-" + slug; }
@@ -1893,10 +2085,14 @@
       "<br>Тренировка " + (posNow + 1) + " из 96 · неделя " + gw + " · " + B.phases[w] +
       "<br><strong>⏱ Примерно " + workoutMinutes(b, w, d) + " мин</strong>";
     cardsEl.innerHTML = "";
-    exercisesOf(b)[d-1].forEach(function(ex){
+    var dayList = exercisesOf(b)[d-1], later = busy().later;
+    var taken = dayList.map(function(x){ return shownEx(x, checkId(b, d, x[0], w))[0]; });
+    dayList.slice().sort(function(x, y){
+      return later.indexOf(checkId(b, d, x[0], w)) - later.indexOf(checkId(b, d, y[0], w));
+    }).forEach(function(base){
+      var id = checkId(b, d, base[0], w), ex = shownEx(base, id);
       var slug = ex[0], name = ex[1], role = ex[2], pat = ex[3], suffix = ex[4] || "";
       var val = B.reps[role][w];
-      var id = checkId(b, d, slug, w);
       var isDone = !!checks[id];
 
       var card = document.createElement("div");
@@ -1905,7 +2101,7 @@
 
       var anim = document.createElement("div");
       anim.className = "ex-anim";
-      anim.innerHTML = (pat && PAT[pat]) ? '<svg viewBox="0 0 100 100" aria-hidden="true">' + PAT[pat]() + '</svg>' : '';
+      anim.innerHTML = (pat && PAT[pat]) ? '<svg viewBox="0 0 100 100" aria-hidden="true">' + PAT[pat]() + '</svg>' : '<div class="no-fig">🔄</div>';
       card.appendChild(anim);
 
       var main = document.createElement("div");
@@ -1917,7 +2113,15 @@
       meta.innerHTML = '<span class="reps' + (val.indexOf("тест") === 0 ? " test" : "") + '"></span> · ' +
         ROLE[role].tag.toLowerCase() + ' · <a class="demo-link" href="' + MW + slug + '" target="_blank" rel="noopener">техника ↗</a>';
       meta.querySelector(".reps").textContent = repStr(val, w, suffix);
+      if (SWAPS[base[0]] && val.indexOf("тест") !== 0){ // контрольный подход делается именно в этом упражнении
+        meta.insertAdjacentHTML("beforeend", '<span class="busy-wrap"> · <button type="button" class="busy-btn" data-busy="' + id + '" aria-expanded="' + (busyOpen === id) + '">Занято</button></span>');
+      }
       main.appendChild(meta);
+      if (ex !== base){
+        var was = document.createElement("div");
+        was.className = "busy-tag"; was.textContent = "Сегодня вместо: " + base[1];
+        main.appendChild(was);
+      }
 
       var ctrl = document.createElement("div");
       ctrl.className = "ctrl";
@@ -1959,6 +2163,7 @@
       done.setAttribute("aria-label", "Выполнено: " + name);
       done.innerHTML = CHECK_SVG;
       card.appendChild(done);
+      if (busyOpen === id) card.insertAdjacentHTML("beforeend", busyPanel(base, ex, id, taken));
 
       cardsEl.appendChild(card);
     });
@@ -2004,6 +2209,24 @@
       var p = dayProgress(sel.block, sel.week, sel.day);
       haptic(on && p.done === p.total ? "success" : "light");
       renderProgress();
+      return;
+    }
+    var bz = e.target.closest("[data-busy],[data-swap],[data-later]");
+    if (bz){
+      var st = busy(), key;
+      if ((key = bz.getAttribute("data-busy"))) busyOpen = busyOpen === key ? null : key;
+      else {
+        if ((key = bz.getAttribute("data-swap"))){
+          var to = bz.getAttribute("data-to");
+          if (to) st.swap[key] = to; else delete st.swap[key];
+        } else {
+          key = bz.getAttribute("data-later");
+          st.later = st.later.filter(function(x){ return x !== key; }).concat(key);
+        }
+        busyOpen = null;
+        saveBusy(); haptic("light");
+      }
+      renderWorkout();
       return;
     }
     var restBtn = e.target.closest(".rest-btn");
@@ -2284,6 +2507,7 @@
     if (!sel) pickDefault();
     renderHead();
     show("workout");
+    loadBusy();
   }
 
   if (!cloud){
