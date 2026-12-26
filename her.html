@@ -785,6 +785,14 @@
   .rate button{ appearance:none; -webkit-appearance:none; font:inherit; font-size:0.86rem; font-weight:600; cursor:pointer; min-height:44px; padding:0.4rem 0.2rem; border:1px solid var(--border); border-radius:999px; background:var(--surface-2); color:var(--text); }
   .rate button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--surface); }
   .rate button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+  .seg{ grid-template-columns:repeat(4, auto); } .seg button{ padding-left:0.3rem; padding-right:0.3rem; }
+  .st-total{ text-align:center; }
+  .st-total b{ display:block; font-size:3.6rem; line-height:1.1; font-weight:700; color:var(--accent); }
+  .st-total p{ margin:0.3rem 0 0; }
+  .st-row{ display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0.3rem 0.8rem; margin:0.6rem 0 0; font-size:0.94rem; color:var(--text-soft); }
+  .st-row b{ color:var(--text); font-weight:700; }
+  .st-row .st-bar{ grid-column:1 / -1; height:6px; border-radius:3px; background:var(--surface-2); overflow:hidden; }
+  .st-row .st-bar span{ display:block; height:100%; border-radius:3px; background:var(--accent); }
   /* светлое пастельное оформление, одинаковое в любой теме Telegram */
   :root[data-theme="light"]{ color-scheme:light;
     --bg:#FBF1EE; --surface:#FFFCFA; --surface-2:#F6E3DF; --border:#EBD3CE; --text:#4A3339; --text-soft:#755A61; --text-faint:#8C6F76;
@@ -814,6 +822,7 @@
     <nav class="seg" role="tablist" aria-label="Разделы">
       <button type="button" role="tab" data-view="workout" aria-selected="true">Тренировка</button>
       <button type="button" role="tab" data-view="plan" aria-selected="false">План</button>
+      <button type="button" role="tab" data-view="stats" aria-selected="false">Итоги</button>
       <button type="button" role="tab" data-view="tips" aria-selected="false">Советы</button>
     </nav>
     <section id="view-workout" role="tabpanel">
@@ -829,8 +838,8 @@
         <p>Дней недели нет. Приходи, когда удобно: приложение помнит, какая тренировка следующая. Ориентир: 3 тренировки в неделю, пропущенное догонять не нужно.</p>
         <p>Между тренировками оставляй хотя бы день. В этот день подойдёт отдых, прогулка или йога.</p></div>
       <div id="plan"></div>
-      <div class="callout"><h3>Последние тренировки</h3><div id="history"></div></div>
     </section>
+    <section id="view-stats" role="tabpanel" hidden></section>
     <section id="view-tips" role="tabpanel" hidden>
       <div class="callout"><h3>Как усложнять</h3>
         <p>Заканчивай подход, когда могла бы сделать ещё 2–4 повторения с чистой техникой.</p>
@@ -1404,7 +1413,8 @@
   var ORDER = DATA.workouts.filter(function(w){ return w.key !== "light"; }).map(function(w){ return w.key; });
   function byKey(k){ return DATA.workouts.filter(function(w){ return w.key === k; })[0]; }
   function cleanHist(a){ var seen = {}; return a.filter(function(x){ var ok = /^(a|b|c|light)\d{8}$/.test(x) && !seen[x]; seen[x] = 1; return ok; })
-    .map(function(x, i){ return [x.slice(-8), i, x]; }).sort(function(p, q){ return p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] - q[1]; }).map(function(p){ return p[2]; }).slice(-250); }
+    .map(function(x, i){ return [x.slice(-8), i, x]; }).sort(function(p, q){ return p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] - q[1]; }).map(function(p){ return p[2]; })
+    .reduceRight(function(o, x){ if (o.size + x.length + 3 < 4000) { o.size += x.length + 3; o.list.unshift(x); } return o; }, { size:2, list:[] }).list; } // лимит облака 4096 знаков, это 250–300 тренировок
   var S = { checks:{}, weights:{}, hist:[], busy:{}, log:{ last:{}, now:{} } }, KEYS = ["her_checks","her_weights","her_hist","her_busy","her_log"], dirty = false;
   function parse(v, d){ try { return v ? JSON.parse(v) || d : d; } catch(e) { return d; } }
   function readLog(v){ var o = parse(v, {}); return { last:o.last || {}, now:o.now || {} }; }
@@ -1550,8 +1560,31 @@
     progress();
     var p = $("plan"); p.textContent = "";
     DATA.workouts.forEach(function(w){ var b = el("div", "callout"); b.appendChild(el("h3", "", w.icon + " " + w.name)); b.appendChild(el("p", "", w.note)); var ol = el("ol", "plan-list"); w.items.forEach(function(i){ ol.appendChild(el("li", "", i.name + ": " + i.dose)); }); b.appendChild(ol); p.appendChild(b); });
-    var hs = $("history"); hs.textContent = ""; if (!S.hist.length) hs.appendChild(el("p", "", "Пока пусто."));
-    S.hist.slice(-10).reverse().forEach(function(x){ var d = x.slice(-8); hs.appendChild(el("p", "", d.slice(6) + "." + d.slice(4, 6) + " · " + byKey(x.slice(0, -8)).name)); });
+    stats();
+  }
+
+  // ---- «Итоги»: всё считается по hist
+  var MONTHS = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  function plural(n, a, b, c){ var t = n % 100, o = n % 10; return t > 10 && t < 15 ? c : o === 1 ? a : o > 1 && o < 5 ? b : c; }
+  function dmy(d){ return d.slice(6) + "." + d.slice(4, 6) + "." + d.slice(0, 4); }
+  function stats(){
+    var box = $("view-stats"), H = S.hist, n = H.length; box.textContent = "";
+    function card(title){ var c = el("div", "callout"); if (title) c.appendChild(el("h3", "", title)); box.appendChild(c); return c; }
+    function row(c, name, v, max){ var r = el("div", "st-row"); r.appendChild(el("span", "", name)); r.appendChild(el("b", "", String(v)));
+      if (max) { var b = el("div", "st-bar"), f = el("span"); f.style.width = 100 * v / max + "%"; b.appendChild(f); r.appendChild(b); } c.appendChild(r); }
+    if (preview) { card("Итоги").appendChild(el("p", "", "В режиме просмотра статистика не показывается: она хранится в её приложении.")); return; }
+    var top = card(); top.classList.add("st-total"); top.appendChild(el("b", "", String(n)));
+    top.appendChild(el("p", "", n ? plural(n, "тренировка", "тренировки", "тренировок") + " с " + dmy(H[0].slice(-8)) : "Здесь появится счёт после первой завершённой тренировки."));
+    if (!n) return;
+    var month = stamp(new Date()).slice(0, 6), by = {}, months = {};
+    H.forEach(function(x){ var k = x.slice(0, -8), m = x.slice(-8, -2); by[k] = (by[k] || 0) + 1; months[m] = (months[m] || 0) + 1; });
+    var now = card("Сейчас"); row(now, "На этой неделе, без йоги", weekCount() + " из " + DATA.target); row(now, "В этом месяце", months[month] || 0);
+    var kinds = card("По видам"), max = Math.max.apply(null, Object.keys(by).map(function(k){ return by[k]; }));
+    DATA.workouts.forEach(function(w){ row(kinds, w.icon + " " + w.name, by[w.key] || 0, max); });
+    var ms = Object.keys(months).sort().reverse(), mc = card("По месяцам"), mm = Math.max.apply(null, ms.map(function(m){ return months[m]; }));
+    ms.forEach(function(m){ row(mc, MONTHS[+m.slice(4) - 1] + " " + m.slice(0, 4), months[m], mm); });
+    var last = card("Последние тренировки");
+    H.slice(-10).reverse().forEach(function(x){ last.appendChild(el("p", "", dmy(x.slice(-8)) + " · " + byKey(x.slice(0, -8)).name)); });
   }
 
   $("chips").addEventListener("click", function(e){ var b = e.target.closest("[data-k]"); if (b) { sel = b.getAttribute("data-k"); open = busyOpen = null; render(); } });
@@ -1582,10 +1615,10 @@
     Object.keys(S.checks).forEach(function(x){ if (x.indexOf(k + "-") === 0) delete S.checks[x]; });
     Object.keys(S.log.now).forEach(function(x){ if (x.indexOf(k + "-") !== 0) return; var e = S.log.now[x]; S.log.last[x.slice(k.length + 1)] = e[1] === null ? [e[0]] : [e[0], e[1]]; delete S.log.now[x]; });
     S.busy = {}; busyOpen = null; haptic(true); sel = nextKey(); open = null; render(); window.scrollTo(0, 0);
-    save(function(){ if (inTG) try { TG.showAlert("Записано, отличная работа! В чате нажми «Начать», чтобы бот тоже это запомнил.", function(){ TG.openTelegramLink("https://t.me/" + BOT + "?start=done_" + k + "_" + d); }); } catch(e) {} });
+    save(function(){ if (inTG) try { TG.showAlert("Записано, отличная работа! Всего тренировок: " + S.hist.length + ". В чате нажми «Начать», чтобы бот тоже это запомнил.", function(){ TG.openTelegramLink("https://t.me/" + BOT + "?start=done_" + k + "_" + d); }); } catch(e) {} });
   });
   document.querySelector(".seg").addEventListener("click", function(e){ var v = e.target.getAttribute("data-view"); if (!v) return;
-    ["workout","plan","tips"].forEach(function(n){ $("view-" + n).hidden = n !== v; });
+    ["workout","plan","stats","tips"].forEach(function(n){ $("view-" + n).hidden = n !== v; });
     this.querySelectorAll("button").forEach(function(b){ b.setAttribute("aria-selected", String(b.getAttribute("data-view") === v)); }); });
 
   // ---- таймер отдыха
@@ -1597,7 +1630,7 @@
 
   // ---- запуск
   var started = false;
-  function start(ok){ if (started) return; started = true; S.hist = cleanHist(S.hist.concat(fromBot())); sel = nextKey(); $("loading").hidden = true; $("body").hidden = false; sync(ok); render(); }
+  function start(ok){ if (started) return; started = true; S.hist = cleanHist(S.hist.concat(fromBot())); sel = nextKey(); $("loading").hidden = true; $("body").hidden = false; sync(ok); render(); if (params.get("tab") === "stats") document.querySelector('[data-view="stats"]').click(); }
   if (cloud) {
     var giveUp = setTimeout(function(){ start(false); }, 6000);
     try { cloud.getItems(KEYS, function(err, v){
