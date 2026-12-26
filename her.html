@@ -793,6 +793,10 @@
   .st-row b{ color:var(--text); font-weight:700; }
   .st-row .st-bar{ grid-column:1 / -1; height:6px; border-radius:3px; background:var(--surface-2); overflow:hidden; }
   .st-row .st-bar span{ display:block; height:100%; border-radius:3px; background:var(--accent); }
+  .st-years{ display:flex; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.8rem; }
+  .st-years button{ appearance:none; -webkit-appearance:none; font:inherit; font-weight:600; cursor:pointer; min-height:44px; padding:0.4rem 1.1rem; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); }
+  .st-years button[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--surface); }
+  .st-years button:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
   /* светлое пастельное оформление, одинаковое в любой теме Telegram */
   :root[data-theme="light"]{ color-scheme:light;
     --bg:#FBF1EE; --surface:#FFFCFA; --surface-2:#F6E3DF; --border:#EBD3CE; --text:#4A3339; --text-soft:#755A61; --text-faint:#8C6F76;
@@ -1409,21 +1413,22 @@
 
   // ---- данные: checks {"a-hip_thrust":1}, weights {"hip_thrust":"20"}, hist ["a20261228"]
   // log {last:{"hip_thrust":["20",1]}, now:{"a-hip_thrust":["22",0]}}: вес и выбор (1 прибавить, 0 оставить, -1 сбавить);
+  // years {"2026":{"a":[0,…,4]}}: счёт по видам и месяцам, хранится всегда, даже когда старые записи hist уже вытеснены
   // now — текущая тренировка, по кнопке «Завершить» переходит в last. weights — старые записи, только читаются
   var ORDER = DATA.workouts.filter(function(w){ return w.key !== "light"; }).map(function(w){ return w.key; });
   function byKey(k){ return DATA.workouts.filter(function(w){ return w.key === k; })[0]; }
-  function cleanHist(a){ var seen = {}; return a.filter(function(x){ var ok = /^(a|b|c|light)\d{8}$/.test(x) && !seen[x]; seen[x] = 1; return ok; })
-    .map(function(x, i){ return [x.slice(-8), i, x]; }).sort(function(p, q){ return p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] - q[1]; }).map(function(p){ return p[2]; })
-    .reduceRight(function(o, x){ if (o.size + x.length + 3 < 4000) { o.size += x.length + 3; o.list.unshift(x); } return o; }, { size:2, list:[] }).list; } // лимит облака 4096 знаков, это 250–300 тренировок
-  var S = { checks:{}, weights:{}, hist:[], busy:{}, log:{ last:{}, now:{} } }, KEYS = ["her_checks","her_weights","her_hist","her_busy","her_log"], dirty = false;
+  function tidy(a){ var seen = {}; return a.filter(function(x){ var ok = /^(a|b|c|light)\d{8}$/.test(x) && !seen[x]; seen[x] = 1; return ok; })
+    .map(function(x, i){ return [x.slice(-8), i, x]; }).sort(function(p, q){ return p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : p[1] - q[1]; }).map(function(p){ return p[2]; }); }
+  function trim(a){ return a.reduceRight(function(o, x){ if (o.size + x.length + 3 < 4000) { o.size += x.length + 3; o.list.unshift(x); } return o; }, { size:2, list:[] }).list; } // лимит облака 4096 знаков, это 250–300 тренировок
+  var S = { checks:{}, weights:{}, hist:[], busy:{}, log:{ last:{}, now:{} }, years:{} }, KEYS = ["her_checks","her_weights","her_hist","her_busy","her_log","her_years"], dirty = false;
   function parse(v, d){ try { return v ? JSON.parse(v) || d : d; } catch(e) { return d; } }
   function readLog(v){ var o = parse(v, {}); return { last:o.last || {}, now:o.now || {} }; }
-  function read(get){ return { checks:parse(get(KEYS[0]), {}), weights:parse(get(KEYS[1]), {}), hist:parse(get(KEYS[2]), []), busy:parse(get(KEYS[3]), {}), log:readLog(get(KEYS[4])) }; }
+  function read(get){ return { checks:parse(get(KEYS[0]), {}), weights:parse(get(KEYS[1]), {}), hist:parse(get(KEYS[2]), []), busy:parse(get(KEYS[3]), {}), log:readLog(get(KEYS[4])), years:parse(get(KEYS[5]), {}) }; }
   if (!preview) try { S = read(function(k){ return localStorage.getItem(k); }); dirty = localStorage.getItem("her_dirty") === "1"; } catch(e) {}
   var cloud = (!preview && inTG && TG.CloudStorage && TG.isVersionAtLeast && TG.isVersionAtLeast("6.9")) ? TG.CloudStorage : null, cloudReady = false;
   function save(done){
     if (preview) return;
-    var vals = [JSON.stringify(S.checks), JSON.stringify(S.weights), JSON.stringify(S.hist), JSON.stringify(S.busy), JSON.stringify(S.log)];
+    var vals = [JSON.stringify(S.checks), JSON.stringify(S.weights), JSON.stringify(S.hist), JSON.stringify(S.busy), JSON.stringify(S.log), JSON.stringify(S.years)];
     try { KEYS.forEach(function(k, i){ localStorage.setItem(k, vals[i]); }); localStorage.setItem("her_dirty", "1"); } catch(e) {}
     if (!cloud || !cloudReady) { if (done) done(); return; }
     var left = KEYS.length, bad = false;
@@ -1436,6 +1441,16 @@
       !inTG ? "Открыто не в Telegram: отметки сохраняются только в этом браузере." :
       ok ? "Отметки и веса сохраняются в облаке Telegram." : "Облако Telegram сейчас недоступно, данные сохранены на этом устройстве.";
   }
+  // добавляет записи в историю и счёт. Берём большее из сохранённого и пересчитанного: повтор записи счёт не увеличит
+  function raise(y, k, m, n){ var row = (S.years[y] = S.years[y] || {})[k] = S.years[y][k] || [0,0,0,0,0,0,0,0,0,0,0,0]; row[m] = Math.max(row[m] || 0, n); }
+  function addHist(more){
+    var all = tidy(S.hist.concat(more)), c = {};
+    all.forEach(function(x){ var k = x.slice(0, -8) + "." + x.slice(-8, -2); c[k] = (c[k] || 0) + 1; });
+    Object.keys(c).forEach(function(q){ var a = q.split("."); raise(a[1].slice(0, 4), a[0], +a[1].slice(4) - 1, c[q]); });
+    S.hist = trim(all);
+  }
+  function mergeYears(o){ Object.keys(o).forEach(function(y){ Object.keys(o[y]).forEach(function(k){ o[y][k].forEach(function(n, m){ if (n) raise(y, k, m, n); }); }); }); }
+  function yearSum(y){ var o = S.years[y] || {}, s = 0; Object.keys(o).forEach(function(k){ o[k].forEach(function(n){ s += n; }); }); return s; }
   function fromBot(){ return (params.get("h") || "").split(".").filter(Boolean); }
   function nextKey(){
     for (var i = S.hist.length - 1; i >= 0; i--) { var k = S.hist[i].slice(0, -8), n = ORDER.indexOf(k); if (n >= 0) return ORDER[(n + 1) % ORDER.length]; }
@@ -1563,29 +1578,32 @@
     stats();
   }
 
-  // ---- «Итоги»: всё считается по hist
-  var MONTHS = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  // ---- «Итоги»: с 1 января счёт начинается заново, прошлые годы остаются и открываются кнопками
+  var MONTHS = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"], year = null;
   function plural(n, a, b, c){ var t = n % 100, o = n % 10; return t > 10 && t < 15 ? c : o === 1 ? a : o > 1 && o < 5 ? b : c; }
   function dmy(d){ return d.slice(6) + "." + d.slice(4, 6) + "." + d.slice(0, 4); }
   function stats(){
-    var box = $("view-stats"), H = S.hist, n = H.length; box.textContent = "";
+    var box = $("view-stats"), today = stamp(new Date()), cur = today.slice(0, 4); box.textContent = "";
     function card(title){ var c = el("div", "callout"); if (title) c.appendChild(el("h3", "", title)); box.appendChild(c); return c; }
     function row(c, name, v, max){ var r = el("div", "st-row"); r.appendChild(el("span", "", name)); r.appendChild(el("b", "", String(v)));
       if (max) { var b = el("div", "st-bar"), f = el("span"); f.style.width = 100 * v / max + "%"; b.appendChild(f); r.appendChild(b); } c.appendChild(r); }
     if (preview) { card("Итоги").appendChild(el("p", "", "В режиме просмотра статистика не показывается: она хранится в её приложении.")); return; }
-    var top = card(); top.classList.add("st-total"); top.appendChild(el("b", "", String(n)));
-    top.appendChild(el("p", "", n ? plural(n, "тренировка", "тренировки", "тренировок") + " с " + dmy(H[0].slice(-8)) : "Здесь появится счёт после первой завершённой тренировки."));
-    if (!n) return;
-    var month = stamp(new Date()).slice(0, 6), by = {}, months = {};
-    H.forEach(function(x){ var k = x.slice(0, -8), m = x.slice(-8, -2); by[k] = (by[k] || 0) + 1; months[m] = (months[m] || 0) + 1; });
-    var now = card("Сейчас"); row(now, "На этой неделе, без йоги", weekCount() + " из " + DATA.target); row(now, "В этом месяце", months[month] || 0);
-    var kinds = card("По видам"), max = Math.max.apply(null, Object.keys(by).map(function(k){ return by[k]; }));
-    DATA.workouts.forEach(function(w){ row(kinds, w.icon + " " + w.name, by[w.key] || 0, max); });
-    var ms = Object.keys(months).sort().reverse(), mc = card("По месяцам"), mm = Math.max.apply(null, ms.map(function(m){ return months[m]; }));
-    ms.forEach(function(m){ row(mc, MONTHS[+m.slice(4) - 1] + " " + m.slice(0, 4), months[m], mm); });
-    var last = card("Последние тренировки");
-    H.slice(-10).reverse().forEach(function(x){ last.appendChild(el("p", "", dmy(x.slice(-8)) + " · " + byKey(x.slice(0, -8)).name)); });
+    var years = Object.keys(S.years).filter(function(y){ return y !== cur && yearSum(y); }).concat(cur).sort().reverse(), y = years.indexOf(year) >= 0 ? year : cur;
+    if (years.length > 1) { var pick = el("div", "st-years"); years.forEach(function(v){ var b = el("button", "", v); b.type = "button"; b.setAttribute("data-year", v); b.setAttribute("aria-pressed", String(v === y)); pick.appendChild(b); }); box.appendChild(pick); }
+    var n = yearSum(y), o = S.years[y] || {}, top = card(); top.classList.add("st-total"); top.appendChild(el("b", "", String(n)));
+    top.appendChild(el("p", "", plural(n, "тренировка", "тренировки", "тренировок") + " в " + y + " году"));
+    var by = DATA.workouts.map(function(w){ return (o[w.key] || []).reduce(function(a, b){ return a + b; }, 0); });
+    var months = MONTHS.map(function(_, m){ return Object.keys(o).reduce(function(a, k){ return a + (o[k][m] || 0); }, 0); });
+    if (y === cur) { var now = card("Сейчас"); row(now, "На этой неделе, без йоги", weekCount() + " из " + DATA.target); row(now, "В этом месяце", months[+today.slice(4, 6) - 1]); }
+    if (n) {
+      var kinds = card("По видам"); DATA.workouts.forEach(function(w, i){ row(kinds, w.icon + " " + w.name, by[i], Math.max.apply(null, by)); });
+      var mc = card("По месяцам"); months.forEach(function(v, m){ if (v) row(mc, MONTHS[m], v, Math.max.apply(null, months)); });
+    }
+    if (years.length > 1) { var yc = card("По годам"), all = 0; years.forEach(function(v){ all += yearSum(v); row(yc, v, yearSum(v)); }); row(yc, "За всё время", all); }
+    var list = S.hist.filter(function(x){ return x.slice(-8, -4) === y; }).slice(-10).reverse();
+    if (list.length) { var last = card("Последние тренировки"); list.forEach(function(x){ last.appendChild(el("p", "", dmy(x.slice(-8)) + " · " + byKey(x.slice(0, -8)).name)); }); }
   }
+  $("view-stats").addEventListener("click", function(e){ var b = e.target.closest("[data-year]"); if (b) { year = b.getAttribute("data-year"); stats(); } });
 
   $("chips").addEventListener("click", function(e){ var b = e.target.closest("[data-k]"); if (b) { sel = b.getAttribute("data-k"); open = busyOpen = null; render(); } });
   $("cards").addEventListener("click", function(e){
@@ -1611,11 +1629,11 @@
   $("cards").addEventListener("change", function(e){ if (!e.target.hasAttribute("data-w")) return; setWeight(e.target);
     e.target.value = (S.log.now[e.target.getAttribute("data-w")] || [""])[0]; save(); });
   $("finish").addEventListener("click", function(){
-    var k = sel, d = stamp(new Date()); S.hist = cleanHist(S.hist.concat(k + d));
+    var k = sel, d = stamp(new Date()); addHist([k + d]);
     Object.keys(S.checks).forEach(function(x){ if (x.indexOf(k + "-") === 0) delete S.checks[x]; });
     Object.keys(S.log.now).forEach(function(x){ if (x.indexOf(k + "-") !== 0) return; var e = S.log.now[x]; S.log.last[x.slice(k.length + 1)] = e[1] === null ? [e[0]] : [e[0], e[1]]; delete S.log.now[x]; });
     S.busy = {}; busyOpen = null; haptic(true); sel = nextKey(); open = null; render(); window.scrollTo(0, 0);
-    save(function(){ if (inTG) try { TG.showAlert("Записано, отличная работа! Всего тренировок: " + S.hist.length + ". В чате нажми «Начать», чтобы бот тоже это запомнил.", function(){ TG.openTelegramLink("https://t.me/" + BOT + "?start=done_" + k + "_" + d); }); } catch(e) {} });
+    save(function(){ if (inTG) try { TG.showAlert("Записано, отличная работа! В " + d.slice(0, 4) + " году тренировок: " + yearSum(d.slice(0, 4)) + ". В чате нажми «Начать», чтобы бот тоже это запомнил.", function(){ TG.openTelegramLink("https://t.me/" + BOT + "?start=done_" + k + "_" + d); }); } catch(e) {} });
   });
   document.querySelector(".seg").addEventListener("click", function(e){ var v = e.target.getAttribute("data-view"); if (!v) return;
     ["workout","plan","stats","tips"].forEach(function(n){ $("view-" + n).hidden = n !== v; });
@@ -1630,14 +1648,14 @@
 
   // ---- запуск
   var started = false;
-  function start(ok){ if (started) return; started = true; S.hist = cleanHist(S.hist.concat(fromBot())); sel = nextKey(); $("loading").hidden = true; $("body").hidden = false; sync(ok); render(); if (params.get("tab") === "stats") document.querySelector('[data-view="stats"]').click(); }
+  function start(ok){ if (started) return; started = true; addHist(fromBot()); sel = nextKey(); $("loading").hidden = true; $("body").hidden = false; sync(ok); render(); if (params.get("tab") === "stats") document.querySelector('[data-view="stats"]').click(); }
   if (cloud) {
     var giveUp = setTimeout(function(){ start(false); }, 6000);
     try { cloud.getItems(KEYS, function(err, v){
       clearTimeout(giveUp); if (started) return; if (err) return start(false);
       var c = read(function(k){ return v && v[k]; }); c.hist = c.hist.concat(S.hist);
       if (dirty) { c.checks = S.checks; c.weights = Object.assign(c.weights, S.weights); c.busy = S.busy; c.log = { last:Object.assign(c.log.last, S.log.last), now:S.log.now }; }
-      S = c; cloudReady = true; start(true); if (dirty) save();
+      var mine = S.years; S = c; mergeYears(mine); cloudReady = true; start(true); if (dirty) save();
     }); } catch(e) { clearTimeout(giveUp); start(false); }
   } else start(false);
 })();
